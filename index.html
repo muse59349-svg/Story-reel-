@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Storyreel</title>
+<style>
+:root{color-scheme:dark}body{margin:0;background:#14171f;color:#e8e6e1;font:15px/1.5 "Segoe UI",sans-serif}
+header{display:flex;gap:8px;padding:12px 20px;background:#1c202b;align-items:center;flex-wrap:wrap}h1{font:600 22px Georgia,serif;margin:0 auto 0 0}
+main{max-width:900px;margin:auto;padding:20px}textarea,input,select,button{font:inherit;color:inherit;background:#232836;border:1px solid #3a4153;border-radius:6px;padding:7px}
+textarea{width:100%;box-sizing:border-box}button{cursor:pointer}button.go{background:#e0a84a;color:#14171f;font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}article{border-left:3px solid #e0a84a;padding:4px 14px;margin:18px 0}img,video{max-width:100%;max-height:320px}.err{color:#ff8f80}
+</style>
+<header><h1>Storyreel</h1><button onclick="create()">Create video</button><button onclick="list()">My projects</button><button onclick="system()">Models and hardware</button></header><main id="m"></main>
+<script>
+const $=id=>document.getElementById(id), esc=t=>String(t).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+let P=null,timer;
+async function api(u,method='GET',body){const r=await fetch('/api/'+u,{method,headers:{'Content-Type':'application/json'},body:body&&JSON.stringify(body)});const j=await r.json();if(!r.ok){alert(j.detail?.toString()||'Request failed');throw 0}return j}
+const sel=(id,o)=>`<label>${id} <select id="${id}">${o.map(v=>`<option>${v}</option>`).join('')}</select></label>`;
+function stop(){clearTimeout(timer);P=null}
+function create(){stop();$('m').innerHTML=`<textarea id="story" rows="14" placeholder="Paste your full story or script"></textarea>
+<input type="file" accept=".txt,.md" onchange="this.files[0].text().then(t=>$('story').value=t)">
+<textarea id="characters" rows="3" placeholder="Characters, one per line. Amara: 30-year-old woman, short black hair, blue linen dress"></textarea>
+<div class="row">${sel('minutes',[5,10,15,20])}${sel('aspect',['16:9','9:16','1:1'])}<label>custom <input id="custom" size="5" placeholder="4:5"></label>${sel('resolution',[720,480,1080])}${sel('fps',[24,30,60])}${sel('codec',['h264','h265'])}${sel('quality',['high','standard','ultra'])}
+${sel('style',['cinematic realistic historical scene','photorealistic documentary','historical reenactment','financial documentary','minimalist animated illustration','dramatic atmospheric cinematic'])}
+<label><input type="checkbox" id="narr" checked> narration (Windows voice)</label></div><button class="go" onclick="start()">Generate video</button>`}
+async function start(){const v=i=>$(i).value;const p=await api('projects','POST',{story:v('story'),characters:v('characters'),seconds:v('minutes')*60,aspect:v('custom')||v('aspect'),resolution:+v('resolution'),fps:+v('fps'),codec:v('codec'),crf:{standard:23,high:19,ultra:16}[v('quality')],style:v('style'),narration:$('narr').checked});await api(`projects/${p.id}/generate`,'POST');open_(p.id)}
+async function list(){stop();const l=await api('projects');$('m').innerHTML=l.map(p=>`<div class="row"><button onclick="open_('${p.id}')">Open</button> ${esc(p.title)} (${esc(p.status)})</div>`).join('')||'No projects yet. Choose Create video.'}
+async function system(){stop();const s=await api('system');$('m').innerHTML=Object.entries({...s.hardware,...s.models}).map(([k,v])=>`<div>${esc(k)}: <b class="${v===false?'err':''}">${esc(v===false?'missing':v)}</b></div>`).join('')}
+async function open_(id){clearTimeout(timer);P=await api('projects/'+id);draw()}
+function draw(){const f=`/files/${P.id}/`,t=Date.now();$('m').innerHTML=`<p id="st">${esc(P.status)}</p><p>${P.scenes.length} scenes, ${P.scenes.filter(s=>s.has_image).length} images, ${P.scenes.filter(s=>s.has_clip).length} clips</p>
+<button class="go" onclick="gen()">Generate or resume</button> ${P.has_final?`<p><video controls src="${f}final.mp4?${t}"></video><br><a style="color:#e0a84a" download href="${f}final.mp4">Download video</a></p>`:''}
+${P.scenes.map((s,i)=>`<article><b>Scene ${i+1}</b>${s.error?`<div class="err">${esc(s.error)}</div>`:''}<div>${s.has_clip?`<video controls preload="none" src="${f}${s.id}.mp4?${t}"></video>`:s.has_image?`<img src="${f}${s.id}.png?${t}">`:''}</div>
+Narration<textarea onchange="set(${i},'narration',this.value)">${esc(s.narration)}</textarea>Visual prompt (include camera angle and lighting)<textarea onchange="set(${i},'prompt',this.value)">${esc(s.prompt)}</textarea>
+<div class="row"><label>seconds <input type="number" value="${s.duration}" onchange="set(${i},'duration',+this.value)"></label><button onclick="move(${i})">Move up</button><button onclick="P.scenes.splice(${i},1);put()">Delete</button><button onclick="redo('${s.id}','png')">Redo image</button><button onclick="redo('${s.id}','mp4')">Redo clip</button></div></article>`).join('')}
+<button onclick="P.scenes.push({narration:'New scene',prompt:'New scene',duration:6});put()">Add scene</button>`;poll()}
+function poll(){clearTimeout(timer);if(!/^(Queued|Generating|Assembling)/.test(P.status))return;const id=P.id;timer=setTimeout(async()=>{const n=await api('projects/'+id);if(P?.id!==id)return;const changed=n.status!==P.status;P=n;changed?draw():poll()},4000)}
+async function put(){P=await api(`projects/${P.id}/scenes`,'PUT',P.scenes);draw()}
+function set(i,k,v){P.scenes[i][k]=v;put()}
+function move(i){if(i){[P.scenes[i-1],P.scenes[i]]=[P.scenes[i],P.scenes[i-1]];put()}}
+async function redo(s,e){await api(`projects/${P.id}/${s}/${e}`,'DELETE');await gen()}
+async function gen(){await api(`projects/${P.id}/generate`,'POST');open_(P.id)}
+create();
+</script>
